@@ -106,13 +106,40 @@ def extract_entity_and_username(name_block: str, name_block_raw: bytes) -> Dict[
     except Exception:
         token_hex = ''
 
+    # Sanitize username: strip control characters and common noise left by VL64 prefixes
+    if remaining is None:
+        remaining = ''
+    # Remove leading control bytes and common marker chars like '@' and '\\'
+    remaining = re.sub(r'^[\x00-\x1F@\\]+', '', remaining)
+    # Trim trailing control bytes
+    remaining = re.sub(r'[\x00-\x1F]+$', '', remaining).strip()
+
+    # If remaining still contains mixed noise, try to extract the most likely username token.
+    # Allow letters, digits, dot, underscore and hyphen inside names.
+    tokens = re.findall(r'[A-Za-z0-9_.\-]{2,}', remaining)
+    if tokens:
+        # If the whole remaining is a single token, keep it; otherwise prefer the last token
+        if len(tokens) == 1 and tokens[0] == remaining:
+            username = remaining
+        else:
+            username = tokens[-1]
+    else:
+        username = remaining
+
+    # Collapse accidental duplicate leading characters (e.g., 'MMikka' -> 'Mikka')
+    try:
+        while len(username) >= 2 and username[0] == username[1]:
+            username = username[1:]
+    except Exception:
+        pass
+
     return {
         'entity_id': entity_id,
         'chat_id_raw': chat_id_raw,
         'trade_id_raw': trade_id_raw,
         'chat_id': decode_vl64(chat_id_raw),
         'trade_id': decode_vl64(trade_id_raw),
-        'username': remaining,
+        'username': username,
         'raw_name_block': original,
         'token_hex': token_hex,
     }
@@ -189,22 +216,21 @@ class UsersTracker:
     def _on_message(self, hmessage):
         try:
             raw = bytes(hmessage.packet)
-            payload = raw[6:] if len(raw) > 6 else raw
-
-            # quick byte-level filter — only act when a figure prefix exists
-            if not any(x in payload for x in (b'hd-', b'hr-', b'ch-', b'lg-', b'sh-', b'ea-', b'ha-', b'fa-', b'ca-', b'wa-')):
+            # Keep the full raw packet bytes (do not strip header bytes).
+            # quick byte-level filter — only act when a figure prefix exists anywhere
+            if not any(x in raw for x in (b'hd-', b'hr-', b'ch-', b'lg-', b'sh-', b'ea-', b'ha-', b'fa-', b'ca-', b'wa-')):
                 return
 
             with self._lock:
-                # store captured payloads (most recent first)
-                self.captured_payloads.insert(0, payload)
+                # store captured full packets (most recent first)
+                self.captured_payloads.insert(0, raw)
                 if len(self.captured_payloads) > 50:
                     self.captured_payloads.pop()
 
             if self.update_callback:
                 try:
-                    # deliver raw bytes to callback (GUI should schedule after(0, ...))
-                    self.update_callback(payload)
+                    # deliver full raw bytes to callback (GUI should schedule after(0, ...))
+                    self.update_callback(raw)
                 except Exception:
                     pass
         except Exception:

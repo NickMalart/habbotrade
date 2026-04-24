@@ -70,14 +70,19 @@ class UsersPanel:
         except Exception as e:
             messagebox.showerror('Invalid Hex', f'Could not decode hex: {e}')
             return
-        try:
-            from partials.scripts.users_tracker import parse_users28
-            users = parse_users28(data)
-        except Exception as e:
-            messagebox.showerror('Parse Error', str(e))
+        users, used, note = self._try_parse_data(data)
+        if users is None:
+            messagebox.showerror('Parse Error', 'No users parsed from the provided hex')
             return
 
-        # Apply update on UI
+        # If we had to trim/normalize data, update the entry so user sees what was used
+        if used is not None and used != data:
+            try:
+                self.sample_entry.delete(0, 'end')
+                self.sample_entry.insert(0, used.hex())
+            except Exception:
+                pass
+
         try:
             self.update_users(users)
         except Exception:
@@ -135,12 +140,84 @@ class UsersPanel:
         except Exception as e:
             messagebox.showerror('Parse Error', f'Invalid hex: {e}')
             return
+
+        users, used, note = self._try_parse_data(data)
+        if users is None:
+            messagebox.showerror('Parse Error', 'No users parsed from the selected packet')
+            return
+
+        # reflect normalized payload if different
+        if used is not None and used != data:
+            try:
+                # load normalized into sample entry for inspection
+                self.sample_entry.delete(0, 'end')
+                self.sample_entry.insert(0, used.hex())
+            except Exception:
+                pass
         try:
-            from partials.scripts.users_tracker import parse_users28
-            users = parse_users28(data)
             self.update_users(users)
         except Exception as e:
             messagebox.showerror('Parse Error', str(e))
+
+    def _try_parse_data(self, data: bytes):
+        """Try multiple strategies to parse USERS payload from arbitrary packet bytes.
+
+        Returns tuple (users_or_None, used_bytes_or_None, note_str).
+        """
+        try:
+            from partials.scripts.users_tracker import parse_users28
+        except Exception:
+            return None, None, 'parser unavailable'
+
+        # 1) try as-is
+        try:
+            users = parse_users28(data)
+            if users:
+                return users, data, 'as-is'
+        except Exception:
+            pass
+
+        # 2) try trimming a 6-byte header (common in some loggers)
+        if len(data) > 6:
+            try:
+                users = parse_users28(data[6:])
+                if users:
+                    return users, data[6:], 'trimmed-6'
+            except Exception:
+                pass
+
+        # 3) search for known figure prefixes and try parsing from nearest separator
+        fig_patterns = [b'hd-', b'hr-', b'ch-', b'lg-', b'sh-', b'ea-', b'ha-', b'fa-', b'ca-', b'wa-']
+        for p in fig_patterns:
+            idx = data.find(p)
+            if idx != -1:
+                # try starting at the pattern
+                try:
+                    users = parse_users28(data[idx:])
+                    if users:
+                        return users, data[idx:], f'from-{p.decode()}'
+                except Exception:
+                    pass
+                # try to include a preceding byte (maybe a separator)
+                if idx > 0:
+                    try:
+                        users = parse_users28(data[idx-1:])
+                        if users:
+                            return users, data[idx-1:], f'from-{p.decode()}-back1'
+                    except Exception:
+                        pass
+
+        # 4) sliding-window trim (try offsets 1..16)
+        max_try = min(32, len(data))
+        for off in range(1, max_try):
+            try:
+                users = parse_users28(data[off:])
+                if users:
+                    return users, data[off:], f'trimmed-{off}'
+            except Exception:
+                pass
+
+        return None, None, 'no-match'
 
     def _clear_captured(self):
         try:
