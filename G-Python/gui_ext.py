@@ -10,7 +10,6 @@ from datetime import datetime
 from g_python.gextension import Extension
 from g_python.hpacket import HPacket
 from g_python.hmessage import Direction
-from g_python.htools import Inventory
 
 
 class PacketConsole:
@@ -113,60 +112,8 @@ class PacketConsole:
             st.configure(state='disabled')
 
 
-class InventoryPanel:
-    def __init__(self, parent):
-        self.parent = parent
-        self.frame = tk.Frame(parent)
-        self.frame.pack(fill='both', expand=True)
-        self.listbox = tk.Listbox(self.frame)
-        self.listbox.pack(fill='both', expand=True)
-        self.detail = ScrolledText(self.frame, height=10)
-        self.detail.pack(fill='x', expand=False)
-        self.queue = queue.Queue()
-        self.items = []
-        self.listbox.bind('<<ListboxSelect>>', self.on_select)
-        self.frame.after(100, self.process_queue)
-
-    def process_queue(self):
-        try:
-            while True:
-                items = self.queue.get_nowait()
-                self.items = list(items)
-                self.listbox.delete(0, 'end')
-                for item in self.items:
-                    spec = getattr(item, 'special_type', None)
-                    spec_name = spec.name if spec is not None else ''
-                    display = f"{getattr(item, 'id', '')}  type:{getattr(item, 'type_id', '')}  cat:{getattr(item, 'category', '')}  {spec_name}"
-                    self.listbox.insert('end', display)
-        except queue.Empty:
-            pass
-        self.frame.after(100, self.process_queue)
-
-    def on_select(self, evt):
-        sel = self.listbox.curselection()
-        if not sel:
-            return
-        item = self.items[sel[0]]
-        lines = [
-            f"id: {getattr(item, 'id', '')}",
-            f"type_id: {getattr(item, 'type_id', '')}",
-            f"special_type: {getattr(getattr(item, 'special_type', None), 'name', '')}",
-            f"category: {getattr(item, 'category', '')}",
-            f"is_floor_furni: {getattr(item, 'is_floor_furni', '')}",
-            f"is_tradeable: {getattr(item, 'is_tradeable', '')}",
-            f"stuff: {getattr(item, 'stuff', '')}",
-        ]
-        if hasattr(item, 'slot_id'):
-            lines.append(f"slot_id: {item.slot_id} extra: {getattr(item, 'extra', '')}")
-        self.detail.configure(state='normal')
-        self.detail.delete('1.0', 'end')
-        self.detail.insert('end', '\n'.join(lines))
-        self.detail.configure(state='disabled')
-
-
 def start_extension(ext, console, inventory_panel):
     HPacket.default_extension = ext
-    inventory = Inventory(ext)
 
     def handler(hmessage):
         try:
@@ -185,20 +132,11 @@ def start_extension(ext, console, inventory_panel):
 
     def on_conn_start():
         console.queue.put({'time': datetime.now(), 'direction': Direction.TO_CLIENT, 'text': f"Connected: {ext.connection_info}", 'id': None, 'detail': ''})
-        try:
-            inventory.request()
-        except Exception as e:
-            console.queue.put({'time': datetime.now(), 'direction': Direction.TO_CLIENT, 'text': f"Inventory request failed: {e}", 'id': None, 'detail': ''})
 
     ext.on_event('connection_start', on_conn_start)
     ext.on_event('connection_end', lambda: console.queue.put({'time': datetime.now(), 'direction': Direction.TO_CLIENT, 'text': "Disconnected", 'id': None, 'detail': ''}))
     ext.on_event('init', lambda: console.queue.put({'time': datetime.now(), 'direction': Direction.TO_CLIENT, 'text': 'Initialized', 'id': None, 'detail': ''}))
 
-    def inv_loaded(items):
-        inventory_panel.queue.put(items)
-        console.queue.put({'time': datetime.now(), 'direction': Direction.TO_CLIENT, 'text': f"Inventory loaded ({len(items)})", 'id': None, 'detail': ''})
-
-    inventory.on_inventory_load(inv_loaded)
     ext.start()
 
 
@@ -214,11 +152,10 @@ def main():
     paned.add(right_frame)
 
     console = PacketConsole(left_frame)
-    inventory_panel = InventoryPanel(right_frame)
 
     extension_info = {"title": "MyExt GUI", "description": "G-Python GUI", "version": "1.0", "author": "you"}
     ext = Extension(extension_info, sys.argv)
-    t = threading.Thread(target=start_extension, args=(ext, console, inventory_panel), daemon=True)
+    t = threading.Thread(target=start_extension, args=(ext, console), daemon=True)
     t.start()
     try:
         root.mainloop()
