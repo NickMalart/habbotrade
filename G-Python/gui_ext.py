@@ -6,6 +6,12 @@ import tkinter as tk
 from tkinter.scrolledtext import ScrolledText
 from tkinter import messagebox
 from datetime import datetime
+try:
+    from partials.gui.users_panel import UsersPanel
+    from partials.scripts.users_tracker import UsersTracker
+except Exception:
+    UsersPanel = None
+    UsersTracker = None
 
 from g_python.gextension import Extension
 from g_python.hpacket import HPacket
@@ -112,7 +118,7 @@ class PacketConsole:
             st.configure(state='disabled')
 
 
-def start_extension(ext, console, inventory_panel):
+def start_extension(ext, console):
     HPacket.default_extension = ext
 
     def handler(hmessage):
@@ -152,9 +158,20 @@ def main():
     paned.add(right_frame)
 
     console = PacketConsole(left_frame)
+    users_panel = None
+    if UsersPanel is not None:
+        try:
+            users_panel = UsersPanel(right_frame)
+        except Exception:
+            users_panel = None
 
     extension_info = {"title": "MyExt GUI", "description": "G-Python GUI", "version": "1.0", "author": "you"}
     ext = Extension(extension_info, sys.argv)
+    if UsersTracker is not None and users_panel is not None:
+        try:
+            tracker = UsersTracker(ext, users_panel.update_users)
+        except Exception:
+            tracker = None
     t = threading.Thread(target=start_extension, args=(ext, console), daemon=True)
     t.start()
     try:
