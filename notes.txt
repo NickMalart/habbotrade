@@ -1,0 +1,2 @@
+.\.venv\Scripts\python.exe .\my_ext.py -p 9094
+C:\Users\Dubbo\tradehabbo\G-Python\.venv\Scripts\python.exe .\gui_ext.py -p 9094
