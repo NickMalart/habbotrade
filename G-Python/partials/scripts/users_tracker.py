@@ -13,7 +13,7 @@ def split_packet_fields(packet: bytes) -> List[Dict[str, object]]:
     for part in packet.split(b'\x02'):
         parts.append({
             'raw': part,
-            'str': part.decode('ascii', errors='ignore').strip(),
+            'str': part.decode('iso-8859-1', errors='ignore').strip(),
         })
     return parts
 
@@ -163,20 +163,25 @@ def parse_users28(packet: bytes) -> List[Dict[str, object]]:
 
 
 class UsersTracker:
-    """Intercepts USERS[28] packets from an Extension and keeps the latest user list.
+    """Intercepts incoming packets and captures USERS-like payloads.
 
-    The `update_callback` will be called with the parsed list whenever a USERS packet
-    is seen. The callback is invoked from the intercept thread, so GUI callbacks
-    should schedule UI updates with `after(0, ...)`.
+    This tracker no longer auto-parses and updates the UI. Instead it will
+    pass the raw payload bytes to the `update_callback` so the GUI can display
+    them for copy/load actions. The callback is invoked from the intercept
+    thread, so GUI callbacks should schedule UI updates with `after(0, ...)`.
     """
 
-    def __init__(self, ext, update_callback: Optional[Callable[[List[Dict[str, object]]], None]] = None):
+    def __init__(self, ext, update_callback: Optional[Callable[[bytes], None]] = None):
         self.ext = ext
         self.update_callback = update_callback
         self.users: List[Dict[str, object]] = []
         self._lock = threading.Lock()
+        self.captured_payloads: List[bytes] = []
         try:
-            self.ext.intercept(Direction.TO_CLIENT, self._on_message, 28, 'async')
+            # Intercept all incoming packets and filter inside the handler.
+            # Some servers use dynamic header ids; catching all ensures we
+            # receive the USERS payload even if its header id isn't 28.
+            self.ext.intercept(Direction.TO_CLIENT, self._on_message, -1, 'async')
         except Exception:
             # Best-effort: if intercept fails, keep object usable
             pass
@@ -185,12 +190,21 @@ class UsersTracker:
         try:
             raw = bytes(hmessage.packet)
             payload = raw[6:] if len(raw) > 6 else raw
-            users = parse_users28(payload)
+
+            # quick byte-level filter — only act when a figure prefix exists
+            if not any(x in payload for x in (b'hd-', b'hr-', b'ch-', b'lg-', b'sh-', b'ea-', b'ha-', b'fa-', b'ca-', b'wa-')):
+                return
+
             with self._lock:
-                self.users = users
+                # store captured payloads (most recent first)
+                self.captured_payloads.insert(0, payload)
+                if len(self.captured_payloads) > 50:
+                    self.captured_payloads.pop()
+
             if self.update_callback:
                 try:
-                    self.update_callback(users)
+                    # deliver raw bytes to callback (GUI should schedule after(0, ...))
+                    self.update_callback(payload)
                 except Exception:
                     pass
         except Exception:
@@ -199,3 +213,7 @@ class UsersTracker:
     def get_users(self) -> List[Dict[str, object]]:
         with self._lock:
             return list(self.users)
+
+    def get_captured_payloads(self) -> List[bytes]:
+        with self._lock:
+            return list(self.captured_payloads)

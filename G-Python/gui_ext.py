@@ -146,6 +146,17 @@ def start_extension(ext, console):
     ext.start()
 
 
+def request_room_users_via_ext(ext, console=None):
+    try:
+        ext.send_to_server(HPacket("G_USRS"))
+        ext.send_to_server(HPacket("GETSPACENODEUSERS"))
+        if console is not None:
+            console.queue.put({'time': datetime.now(), 'direction': Direction.TO_SERVER, 'text': 'Requested room users (G_USRS + GETSPACENODEUSERS)', 'id': None, 'detail': ''})
+    except Exception:
+        if console is not None:
+            console.queue.put({'time': datetime.now(), 'direction': Direction.TO_SERVER, 'text': 'Request room users failed', 'id': None, 'detail': ''})
+
+
 def main():
     root = tk.Tk()
     root.title("G-Python GUI")
@@ -158,18 +169,22 @@ def main():
     paned.add(right_frame)
 
     console = PacketConsole(left_frame)
-    users_panel = None
-    if UsersPanel is not None:
-        try:
-            users_panel = UsersPanel(right_frame)
-        except Exception:
-            users_panel = None
 
     extension_info = {"title": "MyExt GUI", "description": "G-Python GUI", "version": "1.0", "author": "you"}
     ext = Extension(extension_info, sys.argv)
+
+    users_panel = None
+    if UsersPanel is not None:
+        try:
+            users_panel = UsersPanel(right_frame, on_request_users=lambda: request_room_users_via_ext(ext, console))
+        except Exception:
+            users_panel = None
+
     if UsersTracker is not None and users_panel is not None:
         try:
-            tracker = UsersTracker(ext, users_panel.update_users)
+            # Do not auto-update the users table; capture raw payloads and
+            # let the UsersPanel display raw hex for copy/load actions.
+            tracker = UsersTracker(ext, users_panel.add_captured_packet)
         except Exception:
             tracker = None
     t = threading.Thread(target=start_extension, args=(ext, console), daemon=True)
